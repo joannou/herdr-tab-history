@@ -316,25 +316,24 @@ def test_the_list_key_opens_the_popup_sized_to_it(mod, herdr):
     [opened] = herdr.opened
     assert (opened["plugin_id"], opened["entrypoint"], opened["placement"]) == \
         (mod.PLUGIN_ID, mod.LIST_PANE, "popup")
-    hint = len(mod.HINT)
     assert opened["height"] == 3 + 4, "three rows, a blank, the hint, the border"
-    assert opened["width"] == hint + 4, "short names: as wide as the hint, a cell each side, the border"
+    assert opened["width"] == len(mod.HINT) + 3 + 3, \
+        "short names: the hint with room either side, the frame and herdr's own last column"
     for i in range(30):
         herdr.tabs.append(f"w1:a-rather-long-tab-name-{i:02}")
         herdr.go(f"a-rather-long-tab-name-{i:02}")
     mod.main(["tab_history.py", "list"])
-    row = len(" ▸ a-rather-long-tab-name-29 ✓")
-    assert herdr.opened[-1] == {**herdr.opened[-1], "height": 30, "width": row + 4}
+    row = len(" 1 ▸ a-rather-long-tab-name-29 ✓ ")
+    assert herdr.opened[-1] == {**herdr.opened[-1], "height": 30, "width": 1 + row + 3}
 
 
 def test_the_whole_hint_fits_whatever_the_names(mod):
-    """The popup's inner width is its width less the border: the hint ends `⎋ close` at
-    every size."""
+    """The pane is the popup's width less the frame and herdr's own last column: the hint
+    fits with room either side at every size."""
     for names in ({}, {"w1:a": "a"}, {"w1:x": "x" * 40}):
         rows = [(i, t) for i, t in enumerate(names)]
-        inner = mod.popup_size(rows, names)["width"] - 2
-        assert inner - 1 >= len(mod.HINT) and mod.HINT.endswith("⎋ close")
-    assert mod.HINT == " ↑↓ select  ↵ go  ⎋ close", \
+        assert mod.popup_size(rows, names)["width"] - 3 >= len(mod.HINT) + 3
+    assert mod.HINT == "↑↓ select  ↵ go  ⎋ close", \
         "herdr's words, one space after each glyph, two between the hints"
 
 
@@ -371,32 +370,35 @@ def test_the_config_is_read_from_where_herdr_keeps_it(mod, monkeypatch, tmp_path
     assert mod.palette()["accent"] == "#89b4fa", "no config: herdr's default theme"
 
 
-def test_rows_are_written_as_herdrs_settings_writes_them(mod):
-    assert mod.row_text("bake", chosen=True, here=False) == " ▸ bake"
-    assert mod.row_text("i-often", chosen=False, here=True) == "   i-often ✓"
+def test_rows_are_written_as_herdrs_settings_writes_them_with_a_number(mod):
+    assert mod.row_text(0, "bake", chosen=True, here=False) == " 1 ▸ bake "
+    assert mod.row_text(4, "i-often", chosen=False, here=True) == " 5   i-often ✓ "
+    assert mod.row_text(9, "tenth", False, False) == "     tenth ", "no number past 9: no key for it"
 
 
 def test_the_popup_paints_every_cell_in_herdrs_colours(mod):
     rows = [(2, "w1:c"), (1, "w1:b"), (0, "w1:a")]
     names = {"w1:a": "alpha", "w1:b": "beta", "w1:c": "gamma"}
-    p = mod.palette(GRUVBOX_HIS)
-    out = mod.frame(rows, names, cursor=2, choice=1, width=30, height=7, colours=p)
-    panel, accent = "48;2;40;40;40", "48;2;215;153;33"
-    lines = out.split("\x1b[")
-    assert out.count("H\x1b[0;38;2;235;219;178;" + panel + "m") == 5, \
-        "gamma, alpha and the two blank lines in text on the panel colour, padded to the width"
-    assert "\x1b[0;1;38;2;40;40;40;" + accent + "m ▸ beta" + " " * 23 in out, \
-        "the chosen row: accent, the panel colour as its text, bold, ▸"
-    assert "   gamma ✓" in out and out.count("✓") == 1, "✓ on the tab you're on"
-    assert "\x1b[0;38;2;168;153;132;" + panel + "m ↑↓ select  ↵ go  ⎋ close" in out
-    assert "\x1b[7;1H" in out and "\x1b[8;1H" not in out, "seven lines, the hint the last"
-    assert out.startswith("\x1b[?25l\x1b[?7l") and out.endswith("\x1b[0m")
-    assert lines
+    out = mod.frame(rows, names, cursor=2, choice=1, width=30, height=7,
+                    colours=mod.palette(GRUVBOX_HIS))
+    text, faint = "\x1b[0;38;2;235;219;178;48;2;40;40;40m", "\x1b[0;38;2;168;153;132;48;2;40;40;40m"
+    chosen = "\x1b[0;1;38;2;40;40;40;48;2;215;153;33m"
+    assert "\x1b[2;1H" + text + " " + chosen + " 2 ▸ beta".ljust(29) in out, \
+        "the chosen row: one panel-coloured column, then the accent bar to the pane's edge, " \
+        "matching herdr's own last column on the other side"
+    assert "\x1b[1;1H" + text + " " + faint + " 1" + text + "   gamma ✓".ljust(27) in out, \
+        "the number in the hint's colour, ✓ on the tab you're on"
+    assert out.count("✓") == 1 and "\x1b[3;1H" + text + " " + faint + " 3" + text + "   alpha" in out
+    hint = mod.HINT
+    left = (30 + 1 - len(hint)) // 2
+    assert "\x1b[7;1H" + faint + (" " * left + hint).ljust(30) in out, \
+        "the hint centred across the frame's inside, this pane and herdr's column after it"
+    assert "\x1b[8;1H" not in out and out.startswith("\x1b[?25l\x1b[?7l") and out.endswith("\x1b[0m")
 
 
 def test_the_terminal_theme_marks_the_choice_by_reversing_it(mod):
     out = mod.frame([(0, "w1:a")], {"w1:a": "a"}, 0, 0, 20, 5, mod.palette({"theme": {"name": "terminal"}}))
-    assert "\x1b[0;1;7m ▸ a ✓" in out and "38;2" not in out and "48;2" not in out
+    assert "\x1b[0;1;7m 1 ▸ a ✓ " in out and "38;2" not in out and "48;2" not in out
 
 
 def test_keys_from_the_terminal(mod):

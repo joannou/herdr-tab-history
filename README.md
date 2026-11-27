@@ -74,8 +74,7 @@ the one you're on. It opens on the tab before this one, so the list key then Ent
 step back.
 
 - **Select:** ↑ ↓ or `j` `k`.
-- **Go:** Enter goes to the selected tab; `1` to `9` go straight to that row, counting from
-  the top.
+- **Go:** Enter goes to the selected tab; the number on a row (1 to 9) goes straight to it.
 - **Close:** Esc or `q`.
 
 Picking moves your place in the history, as a browser's history menu does, so the way

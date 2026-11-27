@@ -345,34 +345,48 @@ def sgr(fg=None, bg=None, bold=False, reverse=False):
 
 # The keys, in herdr's words and glyphs, as its settings writes its hints ("↑↓ select",
 # "↵ apply", "esc close"), two spaces apart; ⎋ for escape, his pick, though herdr writes
-# "esc". herdr puts the title, "tab history" from the manifest, on the popup's border.
-HINT = " ↑↓ select  ↵ go  ⎋ close"
-ROW = " {marker} {name}{here}"  # herdr's settings row: ▸ on the chosen one, ✓ on yours
+# "esc". Centred. herdr puts the title, "tab history" from the manifest, on the popup's
+# border, always at the left: a plugin can't move it.
+HINT = "↑↓ select  ↵ go  ⎋ close"
+# A row: its number (1 to 9 jump straight to it), ▸ on the chosen one, ✓ on yours.
+ROW = " {number} {marker} {name}{here} "
+# herdr keeps the popup's last column for itself (popup_size.rs gives the pane one column
+# less than the frame holds), painted in its panel colour; the list leaves its own first
+# column the same, so a highlighted row stops one column short of the frame on both sides.
+INSET = 1
 
 
-def row_text(name, chosen, here):
-    return ROW.format(marker="▸" if chosen else " ", name=name, here=" ✓" if here else "")
+def row_text(n, name, chosen, here):
+    return ROW.format(number=n + 1 if n < 9 else " ", marker="▸" if chosen else " ",
+                      name=name, here=" ✓" if here else "")
 
 
 def frame(rows, names, cursor, choice, width, height, colours):
     """The whole popup, as one string to write: each line moved to, painted and padded
     to the width, so nothing of the terminal's own background shows through."""
     accent, panel, dim, hint_fg, text = (colours[k] for k in COLOURS)
-    plain = sgr(text, panel)
+    plain, faint = sgr(text, panel), sgr(hint_fg, panel)
     chosen = sgr(panel or dim, accent, bold=True, reverse=not accent)
+    bar = max(width - INSET, 0)
     lines = []
     shown = max(height - 2, 1)          # the rows, then a blank line and the hint
     top = min(max(choice - shown + 1, 0), max(len(rows) - shown, 0))
     for n in range(top, min(top + shown, len(rows))):
         i, tab = rows[n]
-        lines.append((chosen if n == choice else plain,
-                      row_text(names.get(tab, tab), n == choice, i == cursor)))
+        line = row_text(n, names.get(tab, tab), n == choice, i == cursor)[:bar].ljust(bar)
+        if n == choice:
+            lines.append(plain + " " * INSET + chosen + line)
+        else:                           # the number in the hint's colour, the rest as text
+            lines.append(plain + " " * INSET + faint + line[:2] + plain + line[2:])
     if not rows:
-        lines.append((plain, " no tab history yet"))
-    lines += [(plain, "")] * (height - 1 - len(lines)) + [(sgr(hint_fg, panel), HINT)]
+        lines.append(plain + " " * INSET + " no tab history yet"[:bar].ljust(bar))
+    lines += [plain + " " * width] * (height - 1 - len(lines))
+    # centred across the frame's inside: this pane's width and herdr's column after it
+    left = max((width + 1 - len(HINT)) // 2, 0)
+    lines.append(faint + (" " * left + HINT)[:width].ljust(width))
     out = ["\x1b[?25l\x1b[?7l"]          # no cursor, and no wrap at the last cell
-    for y, (look, line) in enumerate(lines[:height]):
-        out.append("\x1b[%d;1H%s%s" % (y + 1, look, line[:width].ljust(width)))
+    for y, line in enumerate(lines[:height]):
+        out.append("\x1b[%d;1H%s" % (y + 1, line))
     return "".join(out) + "\x1b[0m"
 
 
@@ -392,11 +406,11 @@ def key_name(data):
 
 
 def popup_size(rows, names):
-    """Wide enough for the hint and the longest row, a cell spare at each side, and
-    herdr's border: herdr shrinks it to fit a screen narrower than that."""
+    """Wide enough for the longest row and for the hint with room either side, plus the
+    frame and herdr's own last column: herdr shrinks it to fit a narrower screen."""
     widest = max((len(names.get(t, t)) for _, t in rows), default=len("no tab history yet"))
-    inner = max(len(HINT), len(row_text("", True, True)) + widest) + 2
-    return {"width": min(inner + 2, 100), "height": min(max(len(rows), 1) + 4, 30)}
+    pane = max(INSET + len(row_text(0, "", True, True)) + widest, len(HINT) + 3)
+    return {"width": min(pane + 3, 100), "height": min(max(len(rows), 1) + 4, 30)}
 
 
 def open_list():
