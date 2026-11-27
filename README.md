@@ -73,6 +73,8 @@ The list key opens a popup of your history, newest first, with each tab once and
 the one you're on. It opens on the tab before this one, so the list key then Enter is one
 step back.
 
+<img src="docs/list.png" width="405" alt="The history list: ✓ on the tab you're on, ▸ on the one before it, a number on each row">
+
 - **Select:** ↑ ↓ or `j` `k`.
 - **Go:** Enter goes to the selected tab; the number on a row (1 to 9) goes straight to it.
 - **Close:** Esc or `q`.
