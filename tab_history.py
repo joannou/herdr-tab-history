@@ -298,8 +298,9 @@ def picker():
         while True:
             scr.erase()
             height, width = scr.getmaxyx()
-            title = "Tab history   ↑↓ move · Enter go · Esc close" if utf8 else \
-                "Tab history   up/down move, Enter go, Esc close"
+            # lowercase, as herdr's own popups and hints are ("rename tab", "esc close")
+            title = "tab history   ↑↓ move · enter go · esc close" if utf8 else \
+                "tab history   up/down move, enter go, esc close"
             scr.addnstr(0, 1, title, max(width - 2, 0), curses.A_BOLD)
             if not rows:
                 scr.addnstr(2, 1, "no tab history yet", max(width - 2, 0))
