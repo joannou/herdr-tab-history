@@ -2,6 +2,10 @@
 
 Back and forward through the [herdr](https://herdr.dev) tabs you have been on, like a browser.
 
+Agents pull you around: you jump to the one that needs you (a notification with `prefix+o`,
+a sidebar click, a script or tool that focuses its tab), answer it, and want to be back where
+you were. Press back. Press it again for the tab before that.
+
 herdr's own `last_pane` key flips between this tab and the last one. This plugin keeps
 the whole trail: step back as far as you like, then forward again. Moving somewhere new
 after stepping back drops what lay ahead, as a browser does.
