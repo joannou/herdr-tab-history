@@ -329,12 +329,13 @@ def test_the_list_key_opens_the_popup_sized_to_it(mod, herdr):
 
 def test_the_whole_hint_fits_whatever_the_names(mod):
     """The popup's inner width is its width less the border, and a line may fill all but
-    its last cell: the hint ends `esc close` at every size."""
+    its last cell: the hint ends `⎋  close` at every size."""
     for names in ({}, {"w1:a": "a"}, {"w1:x": "x" * 40}):
         rows = [(i, t) for i, t in enumerate(names)]
         inner = mod.popup_size(rows, names)["width"] - 2
-        assert inner - 1 >= len(mod.HINT) and mod.HINT.endswith("esc close")
-    assert "↵ go" in mod.HINT, "herdr writes its return glyph, a space, then the word"
+        assert inner - 1 >= len(mod.HINT) and mod.HINT.endswith("⎋  close")
+    assert "↵  go" in mod.HINT and "⎋  close" in mod.HINT, \
+        "↵ and ⎋ draw two cells wide on one: two spaces keep each off its word"
 
 
 def test_a_tab_in_another_workspace_is_named_with_it(mod, herdr):

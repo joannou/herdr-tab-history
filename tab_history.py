@@ -262,7 +262,9 @@ def keypress(choice, key, count):
 # The keys, in herdr's own words and glyphs, as its settings writes its hints: dim, at the
 # foot, two spaces apart ("↑↓ select", "↵ apply", "esc close"). herdr puts the title,
 # "tab history" from the manifest, on the popup's border.
-HINT = " ↑↓ select  ↵ go  esc close"
+# Two spaces after ↵ and ⎋ (escape): the terminal gives each one cell and fonts draw them
+# two wide, so one space left each touching its word. herdr itself writes "esc".
+HINT = " ↑↓ select  ↵  go  ⎋  close"
 HINT_ASCII = " up/down select  enter go  esc close"
 ROW = " {number} {mark} {name}"  # a row: its digit, ▶ on the tab you're on, the tab
 
