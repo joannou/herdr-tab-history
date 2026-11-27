@@ -1,10 +1,11 @@
 # herdr-tab-history
 
-Back and forward through the [herdr](https://herdr.dev) tabs you have been on, like a browser.
+Back and forward through the [herdr](https://herdr.dev) tabs you have been on, like a browser,
+and a list of them to pick from.
 
 Agents pull you around: you jump to the one that needs you (a notification with `prefix+o`,
 a sidebar click, a script or tool that focuses its tab), answer it, and want to be back where
-you were. Press back. Press it again for the tab before that.
+you were. Press back. Press it again for the tab before that. Or open the list and pick.
 
 herdr's own `last_pane` key flips between this tab and the last one. This plugin keeps
 the whole trail: step back as far as you like, then forward again. Moving somewhere new
@@ -20,7 +21,7 @@ of the list, and the last 100 moves are kept.
 herdr plugin install joannou/herdr-tab-history
 ```
 
-Then bind two keys in `~/.config/herdr/config.toml` and run `herdr server reload-config`:
+Then bind three keys in `~/.config/herdr/config.toml` and run `herdr server reload-config`:
 
 ```toml
 [[keys.command]]
@@ -34,6 +35,12 @@ key = "prefix+right"
 type = "plugin_action"
 command = "joannou.tab-history.forward"
 description = "forward to the next tab"
+
+[[keys.command]]
+key = "prefix+down"
+type = "plugin_action"
+command = "joannou.tab-history.list"
+description = "list the tab history"
 ```
 
 It needs `python3` (3.8 or later, standard library only) on the PATH herdr's server
@@ -41,23 +48,37 @@ starts with, on macOS or Linux.
 
 **Pick keys herdr doesn't already use in prefix mode.** A built-in action on the same
 key wins, and the command never runs, even though `herdr config check` says ok.
-`prefix+o` and `prefix+minus` are taken by default. `prefix+left` and `prefix+right` are
-free.
+`prefix+o` and `prefix+minus` are taken by default. `prefix+left`, `prefix+right` and
+`prefix+down` are free.
 
 ### The browser's keys, in Ghostty on macOS
 
-Browsers go back and forward with ⌘[ and ⌘]. Ghostty can type your prefix keys for you.
-Add these to its config and reload it with ⌘⇧,:
+Browsers go back and forward with ⌘[ and ⌘], and open their history with ⌘Y. Ghostty can
+type your prefix keys for you. Add these to its config and reload it with ⌘⇧,:
 
 ```
 keybind = super+[=text:\x02\x1b[D
 keybind = super+]=text:\x02\x1b[C
+keybind = super+y=text:\x02\x1b[B
 ```
 
 `\x02` is herdr's default prefix, Ctrl-B; use `\x13` if your prefix is Ctrl-S.
-`\x1b[D` and `\x1b[C` are ← and →. These take ⌘[ and ⌘] from Ghostty's split
+`\x1b[D`, `\x1b[C` and `\x1b[B` are ←, → and ↓. ⌘[ and ⌘] are taken from Ghostty's split
 switching. Leave ⌘← and ⌘→ alone, because Ghostty uses them for the start and end of
 the line.
+
+## The list
+
+The list key opens a popup of your history, newest first, with each tab once and the one
+you're on marked ▶. It opens on the tab before this one, so the list key then Enter is one
+step back.
+
+- **Move:** ↑ ↓ or `j` `k`.
+- **Go:** Enter goes to the highlighted tab; `1` to `9` go straight to that row.
+- **Close:** Esc or `q`.
+
+Picking moves your place in the history, as a browser's history menu does, so the way
+forward stays.
 
 ## Two limits, both herdr's (0.9.3 to 0.9.5)
 
@@ -71,10 +92,14 @@ herdr's client keeps it per client.
 
 ## Speed
 
-A step takes 25 to 50 ms on an Apple Silicon Mac, against about 5 ms for herdr's own
-keys. Most of it is herdr starting the command. Apple's `/usr/bin/python3` adds about
-40 ms of start-up, so if it's the `python3` herdr finds, put a faster Python earlier on
-that PATH.
+On an Apple Silicon Mac:
+
+- **A step** takes 25 to 50 ms, against about 5 ms for herdr's own keys.
+- **The list** opens in about 70 ms.
+- **A pick** from the list lands in about 30 ms.
+
+Most of each is herdr starting the command. Apple's `/usr/bin/python3` adds about 40 ms of
+start-up. If that's the `python3` herdr finds, put a faster Python earlier on that PATH.
 
 ## How it works
 
@@ -85,12 +110,14 @@ herdr runs `tab_history.py` from the hooks in `herdr-plugin.toml`:
 | `record` | on every `tab.focused` | writes down the tab herdr has in focus now |
 | `forget` | on every `tab.closed` | drops that tab from the list |
 | `back`, `forward` | from your keys | move one step along the list |
+| `list` | from your key | opens the `list` popup, sized to fit |
+| `picker` | inside the popup | draws the list and goes where you pick |
 | `reset` | when herdr's server starts | starts a new list on the tab herdr opens on |
 
 - **`record` reads the focus instead of trusting the event's tab.** Hooks are separate
   processes and can finish out of order.
-- **A step moves the cursor before it focuses the tab.** The `tab.focused` that follows
-  then finds the cursor already there, so the step isn't written down twice.
+- **A step or a pick moves the cursor before it focuses the tab.** The `tab.focused` that
+  follows then finds the cursor already there, so the move isn't written down twice.
 - **A tab that closed without its event arriving** is skipped on the next step and
   dropped.
 - **If herdr doesn't answer,** the cursor goes back where it was.
@@ -103,8 +130,10 @@ where), prints it with your current place marked.
 ## Tested
 
 The plugin was tested end to end on herdr 0.9.3 on macOS, driving a real client in an
-isolated session. The hooks, plugin API and focus handling it relies on are unchanged in
-0.9.5's source. The tests run with `python3 -m pytest`, on macOS and Linux in CI.
+isolated session. That covers back, forward, the list (including on a 50-column screen),
+and picking by Enter, arrows and digits. The hooks, plugin API and focus handling it relies
+on are unchanged in 0.9.5's source. The tests run with `python3 -m pytest`, on macOS and
+Linux in CI.
 
 ## Uninstall
 
@@ -112,7 +141,7 @@ isolated session. The hooks, plugin API and focus handling it relies on are unch
 herdr plugin uninstall joannou.tab-history
 ```
 
-Then remove the two `[[keys.command]]` blocks from your config.
+Then remove the three `[[keys.command]]` blocks from your config.
 
 ## License
 

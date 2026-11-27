@@ -6,15 +6,18 @@ A herdr plugin: herdr-plugin.toml beside this names what herdr runs, and when.
   forget    on every tab.closed
   back      from a key bound to joannou.tab-history.back
   forward   from a key bound to joannou.tab-history.forward
+  list      from a key bound to joannou.tab-history.list: opens the history as a popup
+  picker    what that popup runs: pick a tab, Enter goes there
   reset     at server start, so the list never names a tab from before a restart;
             it starts on the tab herdr opens on
   show      the list, for a person: python3 tab_history.py show
 
-The list and its cursor work as a browser's: back and forward move the cursor, and a
-move made from the middle drops what lay ahead of it. Two things are herdr's, not this
-plugin's: its focus events do not say which client moved, so every attached client
-shares one list; and a step focuses over herdr's socket, which moves every attached
-client. herdr's own `last_pane` key is the one-step toggle without either limit.
+The list and its cursor work as a browser's: back and forward move the cursor, picking
+from the popup moves it too (as a browser's history menu does), and a move made from the
+middle drops what lay ahead of it. Two things are herdr's, not this plugin's: its focus
+events do not say which client moved, so every attached client shares one list; and a
+step focuses over herdr's socket, which moves every attached client. herdr's own
+`last_pane` key is the one-step toggle without either limit.
 
 Standard library only, and no herdr CLI: herdr starts this on every tab change, so it
 has to be up and done in milliseconds.
@@ -28,6 +31,7 @@ import sys
 CAP = 100  # entries kept: a step back past a hundred tabs is not a step back
 PLUGIN_ID = "joannou.tab-history"
 STATE_FILE = "history.json"
+LIST_PANE = "list"  # the manifest's [[panes]] id
 
 
 def state_dir():
@@ -72,6 +76,22 @@ def current_tab():
         if ws.get("focused"):
             return ws.get("active_tab_id")
     return None
+
+
+def tab_names():
+    """{tab_id: name} for every open tab. A tab in another workspace than the focused one
+    is named `workspace · tab`, since two workspaces can each have a tab called `main`."""
+    tabs = ((rpc("tab.list", {}) or {}).get("result") or {}).get("tabs") or []
+    workspaces = ((rpc("workspace.list", {}) or {}).get("result") or {}).get("workspaces") or []
+    ws_label = {w.get("workspace_id"): w.get("label") or w.get("workspace_id") for w in workspaces}
+    here = next((w.get("workspace_id") for w in workspaces if w.get("focused")), None)
+    names = {}
+    for t in tabs:
+        name = t.get("label") or t["tab_id"]
+        if len(ws_label) > 1 and t.get("workspace_id") != here:
+            name = f"{ws_label.get(t.get('workspace_id'), t.get('workspace_id'))} · {name}"
+        names[t["tab_id"]] = name
+    return names
 
 
 class History:
@@ -141,43 +161,179 @@ def forget(tab):
         h.entries, h.cursor = squeezed(h.entries, h.cursor, drop=tab)
 
 
+def land(where):
+    """Put the cursor on the entry `where(history)` names and focus its tab. Answers
+    ("ok", tab), ("end", None) past either end, ("gone", tab) for a tab that closed
+    without its tab.closed reaching us (dropped from the list), or ("failed", tab) when
+    herdr didn't answer (the cursor goes back where it was).
+    The cursor moves BEFORE the focus, so the tab.focused that follows finds it already
+    there instead of writing the move down a second time."""
+    with History() as h:
+        i = where(h)
+        if not 0 <= i < len(h.entries):
+            return "end", None
+        came_from, target = h.cursor, h.entries[i]
+        h.cursor = i
+    reply = rpc("tab.focus", {"tab_id": target})
+    if reply and "error" not in reply:
+        return "ok", target
+    gone = bool(reply) and (reply.get("error") or {}).get("code") == "tab_not_found"
+    with History() as h:
+        ours = h.cursor == i and i < len(h.entries) and h.entries[i] == target
+        if ours and gone:
+            h.entries, h.cursor = squeezed(h.entries, came_from, drop=target)
+        elif ours:
+            h.cursor = came_from
+    return ("gone" if ours and gone else "failed"), target
+
+
 def step(d):
     """Back (-1) or forward (+1): the tab it focused, or None at the end of the list.
-    The cursor moves BEFORE the focus, so the tab.focused that follows finds it already
-    there. A tab gone without its tab.closed reaching us is dropped and the step goes on
-    past it; herdr out of reach puts the cursor back where it was."""
+    A tab found gone is dropped, and the step goes on past it."""
     while True:
-        with History() as h:
-            i = h.cursor + d
-            if not 0 <= i < len(h.entries):
-                return None
-            came_from, target = h.cursor, h.entries[i]
-            h.cursor = i
-        reply = rpc("tab.focus", {"tab_id": target})
-        if reply and "error" not in reply:
-            return target
-        gone = bool(reply) and (reply.get("error") or {}).get("code") == "tab_not_found"
-        with History() as h:
-            ours = h.cursor == i and i < len(h.entries) and h.entries[i] == target
-            if ours and gone:
-                h.entries, h.cursor = squeezed(h.entries, came_from, drop=target)
-            elif ours:
-                h.cursor = came_from
-        if not (ours and gone):
+        status, tab = land(lambda h: h.cursor + d)
+        if status == "ok":
+            return tab
+        if status != "gone":
             return None
 
 
+def goto(i):
+    """The popup's pick: entry `i` becomes the current place, as a pick from a browser's
+    history menu does, so the way forward stays. The tab it focused, or None."""
+    status, tab = land(lambda h: i)
+    return tab if status == "ok" else None
+
+
+# ── the popup ───────────────────────────────────────────────────────────────
+def listing(entries, cursor, open_tabs):
+    """What the popup lists: each open tab once, newest first, as (entry index, tab id).
+    A tab stands at its latest place in the history, except the one you are on, which
+    stands where the cursor is, so the rows read like the history around you."""
+    here = entries[cursor] if 0 <= cursor < len(entries) else None
+    seen, rows = set(), []
+    for i in range(len(entries) - 1, -1, -1):
+        tab = entries[i]
+        if tab in seen or tab not in open_tabs:
+            continue
+        if tab == here and i != cursor:
+            continue          # it is listed at the cursor instead
+        seen.add(tab)
+        rows.append((i, tab))
+    return rows
+
+
+def first_choice(rows, cursor):
+    """The row the popup opens on: the tab you were on before this one, so Enter alone is
+    one step back; at the start of the history, the next one forward."""
+    at = next((n for n, (i, _) in enumerate(rows) if i == cursor), None)
+    if at is None:
+        return 0
+    if at + 1 < len(rows):
+        return at + 1
+    return max(at - 1, 0)
+
+
+UP = ("k", "KEY_UP", "\x10")        # ctrl-p too
+DOWN = ("j", "KEY_DOWN", "\x0e")    # ctrl-n too
+GO = ("\n", "\r", "KEY_ENTER", "l", "KEY_RIGHT")
+CLOSE = ("\x1b", "q", "h", "KEY_LEFT")
+
+
+def keypress(choice, key, count):
+    """One key in the popup: ("move", row), ("go", row) or ("close", None)."""
+    if key in UP:
+        return "move", max(choice - 1, 0)
+    if key in DOWN:
+        return "move", min(choice + 1, count - 1)
+    if key in ("g", "KEY_HOME"):
+        return "move", 0
+    if key in ("G", "KEY_END"):
+        return "move", count - 1
+    if key in GO:
+        return "go", choice
+    if key in CLOSE:
+        return "close", None
+    if key.isdigit() and 1 <= int(key) <= min(count, 9):
+        return "go", int(key) - 1
+    return "move", choice
+
+
+def open_list():
+    """The `list` key: ask herdr to open the popup, sized to what it will show."""
+    with History() as h:
+        entries, cursor = list(h.entries), h.cursor
+    names = tab_names()
+    rows = listing(entries, cursor, set(names))
+    widest = max((len(names[t]) for _, t in rows), default=20)
+    rpc("plugin.pane.open", {
+        "plugin_id": PLUGIN_ID, "entrypoint": LIST_PANE, "placement": "popup",
+        "width": max(min(widest + 12, 100), 44),
+        "height": max(min(len(rows) + 5, 30), 8),
+    })
+
+
+def picker():
+    """The popup itself: the history newest first, the one you are on marked, the one
+    before it chosen. ↑↓ or j/k move, Enter or a digit goes, Esc or q closes."""
+    import curses
+    import locale
+
+    os.environ.setdefault("ESCDELAY", "25")      # Esc closes at once, not after a second
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:
+        pass
+    utf8 = "UTF-8" in (locale.getpreferredencoding(False) or "").upper()
+    with History() as h:
+        entries, cursor = list(h.entries), h.cursor
+    names = tab_names()
+    rows = listing(entries, cursor, set(names))
+    here_mark = "▶" if utf8 else ">"
+
+    def run(scr):
+        curses.curs_set(0)
+        scr.keypad(True)
+        choice = first_choice(rows, cursor)
+        while True:
+            scr.erase()
+            height, width = scr.getmaxyx()
+            title = "Tab history   ↑↓ move · Enter go · Esc close" if utf8 else \
+                "Tab history   up/down move, Enter go, Esc close"
+            scr.addnstr(0, 1, title, max(width - 2, 0), curses.A_BOLD)
+            if not rows:
+                scr.addnstr(2, 1, "no tab history yet", max(width - 2, 0))
+            shown = max(height - 2, 1)
+            top = min(max(choice - shown + 1, 0), max(len(rows) - shown, 0))
+            for line, n in enumerate(range(top, min(top + shown, len(rows)))):
+                i, tab = rows[n]
+                number = f"{n + 1}" if n < 9 else " "
+                mark = here_mark if i == cursor else " "
+                text = f" {number} {mark} {names.get(tab, tab)}"
+                attr = curses.A_REVERSE if n == choice else curses.A_NORMAL
+                scr.addnstr(line + 2, 0, text.ljust(width), max(width - 1, 0), attr)
+            scr.refresh()
+            key = scr.getkey()
+            what, choice = keypress(choice, key, len(rows)) if rows else ("close", None)
+            if what == "go":
+                return rows[choice][0]
+            if what == "close":
+                return None
+
+    chosen = curses.wrapper(run)
+    if chosen is not None:
+        goto(chosen)
+
+
 def show():
-    reply = rpc("tab.list", {}) or {}
-    labels = {t["tab_id"]: t.get("label") or t["tab_id"]
-              for t in (reply.get("result") or {}).get("tabs") or []}
+    names = tab_names()
     with History() as h:
         entries, cursor = list(h.entries), h.cursor
     if not entries:
         print("no tab history yet")
         return
     for i, tab in enumerate(entries):
-        name = labels.get(tab, f"{tab} (closed)") if labels else tab
+        name = names.get(tab, f"{tab} (closed)") if names else tab
         print(f"{'▶' if i == cursor else ' '} {name}")
 
 
@@ -190,7 +346,7 @@ def event_tab():
     return ((event.get("data") or {}) if isinstance(event, dict) else {}).get("tab_id")
 
 
-USAGE = "usage: tab_history.py back | forward | show | record | forget | reset"
+USAGE = "usage: tab_history.py back | forward | list | show | picker | record | forget | reset"
 
 
 def main(argv):
@@ -203,6 +359,10 @@ def main(argv):
             forget(tab)
     elif verb in ("back", "forward"):
         step(-1 if verb == "back" else 1)
+    elif verb == "list":
+        open_list()
+    elif verb == "picker":
+        picker()
     elif verb == "reset":
         here = current_tab()
         with History() as h:

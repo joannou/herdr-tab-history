@@ -1,6 +1,6 @@
 id = "joannou.tab-history"
 name = "Tab History"
-version = "1.0.0"
+version = "1.1.0"
 min_herdr_version = "0.9.3"
 description = "Back and forward through the tabs you have been on, like a browser"
 platforms = ["linux", "macos"]
@@ -17,6 +17,19 @@ command = ["python3", "-I", "tab_history.py", "back"]
 id = "forward"
 title = "Forward to the next tab"
 command = ["python3", "-I", "tab_history.py", "forward"]
+
+[[actions]]
+id = "list"
+title = "List the tab history"
+command = ["python3", "-I", "tab_history.py", "list"]
+
+[[panes]]
+id = "list"
+title = "Tab history"
+placement = "popup"
+width = 60
+height = 16
+command = ["python3", "-I", "tab_history.py", "picker"]
 
 [[events]]
 on = "tab.focused"

@@ -40,28 +40,37 @@ class FakeHerdr:
         self.up = True
         self.hold = False
         self.held = []
+        self.opened = []
 
     def rpc(self, method, params, timeout=2.0):
         if not self.up:
             return None
         if method == "workspace.list":
+            ws = sorted({t.split(":")[0] for t in self.tabs} | {"w1"})
             return {"id": "x", "result": {"type": "workspace_list", "workspaces": [
-                {"workspace_id": "w1", "focused": True, "active_tab_id": self.focused}]}}
+                {"workspace_id": w, "label": {"w1": "main", "w2": "ebb"}.get(w, w),
+                 "focused": w == self.focused.split(":")[0],
+                 "active_tab_id": self.focused if w == self.focused.split(":")[0] else None}
+                for w in ws]}}
         if method == "tab.list":
             return {"id": "x", "result": {"type": "tab_list", "tabs": [
-                {"tab_id": t, "label": t[3:], "workspace_id": "w1"} for t in self.tabs]}}
+                {"tab_id": t, "label": t.split(":")[1], "workspace_id": t.split(":")[0]}
+                for t in self.tabs]}}
+        if method == "plugin.pane.open":
+            self.opened.append(params)
+            return {"id": "x", "result": {"type": "ok"}}
         if method == "tab.focus":
             tab = params["tab_id"]
             if tab not in self.tabs:
                 return {"id": "x", "error": {"code": "tab_not_found",
                                              "message": f"tab {tab} not found"}}
-            self.go(tab[3:])
+            self.go(tab)
             return {"id": "x", "result": {"type": "tab_info"}}
         raise AssertionError(f"the plugin asked herdr for {method}")
 
     def go(self, name):
         """Any move onto a tab: a key, a sidebar click, a CLI focus, a step of ours."""
-        self.focused = f"w1:{name}"
+        self.focused = name if ":" in name else f"w1:{name}"
         if self.hold:
             self.held.append(self.focused)
         else:
@@ -240,6 +249,87 @@ def test_the_state_lives_in_herdrs_plugin_state_dir_by_default(mod, monkeypatch)
     assert mod.state_dir() == "/somewhere/herdr/plugins/joannou.tab-history"
 
 
+# ── the list ────────────────────────────────────────────────────────────────
+def rows(mod, herdr):
+    with mod.History() as h:
+        entries, cursor = list(h.entries), h.cursor
+    return [(i, t[3:]) for i, t in mod.listing(entries, cursor, set(herdr.tabs))], cursor
+
+
+def test_the_list_names_each_open_tab_once_newest_first(mod, herdr):
+    walk(herdr, "beta", "gamma", "beta", "delta")
+    listed, cursor = rows(mod, herdr)
+    assert listed == [(4, "delta"), (3, "beta"), (2, "gamma"), (0, "alpha")]
+    assert mod.first_choice(mod.listing(*_state(mod), set(herdr.tabs)), cursor) == 1, \
+        "it opens on the tab before this one: Enter alone is one step back"
+
+
+def _state(mod):
+    with mod.History() as h:
+        return list(h.entries), h.cursor
+
+
+def test_after_stepping_back_the_list_reads_around_where_you_are(mod, herdr):
+    walk(herdr, "beta", "alpha", "gamma")
+    mod.step(-1)
+    mod.step(-1)                                       # on beta; alpha and gamma ahead
+    listed, cursor = rows(mod, herdr)
+    assert listed == [(3, "gamma"), (2, "alpha"), (1, "beta")], \
+        "alpha stands at its latest place; beta, where you are, at the cursor"
+    assert cursor == 1
+    entries, cur = _state(mod)
+    assert mod.first_choice(mod.listing(entries, cur, set(herdr.tabs)), cur) == 1, \
+        "at the start of the history it opens on the next one forward"
+
+
+def test_a_closed_tab_is_not_listed(mod, herdr):
+    walk(herdr, "beta", "gamma")
+    herdr.close("beta", heard=False)
+    assert rows(mod, herdr)[0] == [(2, "gamma"), (0, "alpha")]
+
+
+def test_a_pick_moves_the_cursor_and_keeps_the_way_forward(mod, herdr):
+    walk(herdr, "beta", "gamma", "delta")
+    assert mod.goto(1) == "w1:beta" and herdr.focused == "w1:beta"
+    assert shown(mod) == "alpha [beta] gamma delta", "as a browser's history menu does"
+    assert mod.step(1) == "w1:gamma"
+    herdr.close("alpha", heard=False)
+    assert mod.goto(0) is None and herdr.focused == "w1:gamma", "a tab gone since the list drew"
+    assert shown(mod) == "beta [gamma] delta"
+
+
+def test_keys_in_the_list():
+    mod = load()
+    k = mod.keypress
+    assert k(0, "KEY_DOWN", 3) == ("move", 1) and k(2, "j", 3) == ("move", 2)
+    assert k(1, "KEY_UP", 3) == ("move", 0) and k(0, "k", 3) == ("move", 0)
+    assert k(0, "G", 3) == ("move", 2) and k(2, "g", 3) == ("move", 0)
+    assert k(1, "\n", 3) == ("go", 1) and k(1, "KEY_ENTER", 3) == ("go", 1)
+    assert k(1, "3", 3) == ("go", 2) and k(1, "4", 3) == ("move", 1), "a digit past the list"
+    assert k(1, "\x1b", 3) == ("close", None) and k(1, "q", 3) == ("close", None)
+    assert k(1, "x", 3) == ("move", 1)
+
+
+def test_the_list_key_opens_the_popup_sized_to_it(mod, herdr):
+    walk(herdr, "beta", "gamma")
+    assert mod.main(["tab_history.py", "list"]) == 0
+    [opened] = herdr.opened
+    assert (opened["plugin_id"], opened["entrypoint"], opened["placement"]) == \
+        (mod.PLUGIN_ID, mod.LIST_PANE, "popup")
+    assert opened["height"] == 8 and opened["width"] == 44, "three rows: the smallest popup"
+    for i in range(30):
+        herdr.tabs.append(f"w1:a-rather-long-tab-name-{i:02}")
+        herdr.go(f"a-rather-long-tab-name-{i:02}")
+    mod.main(["tab_history.py", "list"])
+    assert herdr.opened[-1]["height"] == 30 and herdr.opened[-1]["width"] == 44
+
+
+def test_a_tab_in_another_workspace_is_named_with_it(mod, herdr):
+    herdr.tabs.append("w2:main")
+    assert mod.tab_names()["w2:main"] == "ebb · main"
+    assert mod.tab_names()["w1:beta"] == "beta", "the workspace you are in goes unsaid"
+
+
 # ── the commands herdr runs ─────────────────────────────────────────────────
 def event(monkeypatch, kind, tab):
     monkeypatch.setenv("HERDR_PLUGIN_EVENT_JSON", json.dumps(
@@ -288,11 +378,14 @@ def test_the_manifest_runs_each_verb_on_its_event_and_key(mod):
     m = tomllib.loads((ROOT / "herdr-plugin.toml").read_text())
     assert m["id"] == mod.PLUGIN_ID
     assert {a["id"]: a["command"][-1] for a in m["actions"]} == \
-        {"back": "back", "forward": "forward"}
+        {"back": "back", "forward": "forward", "list": "list"}
     assert {e["on"]: e["command"][-1] for e in m["events"]} == \
         {"tab.focused": "record", "tab.closed": "forget"}
     assert [s["command"][-1] for s in m["startup"]] == ["reset"]
-    for k in ("actions", "events", "startup"):
+    [pane] = m["panes"]
+    assert (pane["id"], pane["placement"], pane["command"][-1]) == \
+        (mod.LIST_PANE, "popup", "picker"), "the list key opens this pane by its id"
+    for k in ("actions", "events", "startup", "panes"):
         for x in m[k]:
             assert x["command"][:3] == ["python3", "-I", "tab_history.py"], x
             assert mod.main(["tab_history.py", "--help"]) == 0
