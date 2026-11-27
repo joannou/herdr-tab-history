@@ -259,21 +259,143 @@ def keypress(choice, key, count):
     return "move", choice
 
 
-# The keys, in herdr's own words and glyphs, as its settings writes its hints: dim, at the
-# foot, two spaces apart ("↑↓ select", "↵ apply", "esc close"). herdr puts the title,
-# "tab history" from the manifest, on the popup's border.
-# Two spaces after ↵ and ⎋ (escape): the terminal gives each one cell and fonts draw them
-# two wide, so one space left each touching its word. herdr itself writes "esc".
-HINT = " ↑↓ select  ↵  go  ⎋  close"
-HINT_ASCII = " up/down select  enter go  esc close"
-ROW = " {number} {mark} {name}"  # a row: its digit, ▶ on the tab you're on, the tab
+# ── herdr's look ────────────────────────────────────────────────────────────
+# herdr frames a popup in its theme's panel colour but leaves the inside to the
+# terminal's own colours, so the list paints itself with herdr's palette, as herdr's
+# settings list draws: rows " ▸ name ✓" on the panel colour, the chosen one in the
+# accent with the panel colour as its text, bold; ✓ on the one you're on; the hint dim,
+# at the foot. The five colours below are copied from herdr 0.9.3 (src/app/state.rs);
+# None is the terminal's own colour, herdr's "terminal" theme.
+THEMES = {
+    "catppuccin": ("#89b4fa", "#181825", "#1e1e2e", "#7f849c", "#cdd6f4"),
+    "catppuccin-latte": ("#1e66f5", "#eff1f5", "#e6e9ef", "#8c8fa1", "#4c4f69"),
+    "terminal": (None, None, None, None, None),
+    "tokyo-night": ("#7aa2f7", "#1a1b26", "#1a1b26", "#697196", "#c0caf5"),
+    "tokyo-night-day": ("#2e7de9", "#e1e2e7", "#d2d3da", "#68709a", "#3760bf"),
+    "dracula": ("#bd93f9", "#282a36", "#282a36", "#828cb4", "#f8f8f2"),
+    "nord": ("#88c0d0", "#2e3440", "#2e3440", "#646e82", "#eceff4"),
+    "gruvbox": ("#d79921", "#282828", "#282828", "#a89984", "#ebdbb2"),
+    "gruvbox-light": ("#076678", "#fbf1c7", "#f2e5bc", "#7c6f64", "#3c3836"),
+    "one-dark": ("#61afef", "#282c34", "#282c34", "#737a87", "#abb2bf"),
+    "one-light": ("#4078f2", "#fafafa", "#f5f5f6", "#686b77", "#383a42"),
+    "solarized": ("#268bd2", "#002b36", "#002b36", "#657b83", "#93a1a1"),
+    "solarized-light": ("#268bd2", "#fdf6e3", "#eee8d5", "#586e75", "#657b83"),
+    "kanagawa": ("#7e9cd8", "#1f1f28", "#1f1f28", "#87867d", "#dcd7ba"),
+    "kanagawa-lotus": ("#4d699b", "#f2ecbc", "#d5cea3", "#8a8980", "#545464"),
+    "rose-pine": ("#c4a7e7", "#191724", "#26233a", "#908caa", "#e0def4"),
+    "rose-pine-dawn": ("#907aa9", "#faf4ed", "#f2e9e1", "#797593", "#464261"),
+    "vesper": ("#ffc799", "#1a1a1a", "#101010", "#7e7e7e", "#ffffff"),
+}
+COLOURS = ("accent", "panel_bg", "surface_dim", "overlay1", "text")
+ALIASES = {  # herdr's other spellings of its theme names
+    "catppuccin-mocha": "catppuccin", "latte": "catppuccin-latte", "light": "catppuccin-latte",
+    "tokyonight": "tokyo-night", "tokyo-day": "tokyo-night-day",
+    "tokyonight-day": "tokyo-night-day", "gruvbox-dark": "gruvbox", "onedark": "one-dark",
+    "onelight": "one-light", "solarized-dark": "solarized", "lotus": "kanagawa-lotus",
+    "rosepine": "rose-pine", "rosepine-dawn": "rose-pine-dawn", "dawn": "rose-pine-dawn",
+}
+
+
+def hex_colour(value):
+    """'#rrggbb' or '#rgb' as itself in full, anything else None."""
+    v = str(value or "").strip().lower()
+    if len(v) == 4 and v[0] == "#":
+        v = "#" + "".join(c * 2 for c in v[1:])
+    try:
+        int(v[1:], 16)
+    except ValueError:
+        return None
+    return v if len(v) == 7 and v[0] == "#" else None
+
+
+def herdr_config():
+    """herdr's config.toml, read; {} when it can't be (no file, or a Python before 3.11)."""
+    path = os.environ.get("HERDR_CONFIG_PATH") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "herdr", "config.toml")
+    try:
+        import tomllib
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except Exception:
+        return {}
+
+
+def palette(config=None):
+    """The five colours herdr's own popups use, for the theme its config names, with its
+    [theme.custom] overrides, as herdr resolves them. With auto_switch on, the dark
+    theme: a plugin can't see which way the host terminal leans."""
+    theme = (herdr_config() if config is None else config).get("theme") or {}
+    name = theme.get("dark_name") if theme.get("auto_switch") else theme.get("name")
+    key = str(name or "catppuccin").lower().replace(" ", "-").replace("_", "-")
+    colours = dict(zip(COLOURS, THEMES.get(ALIASES.get(key, key)) or THEMES["catppuccin"]))
+    for k, v in (theme.get("custom") or {}).items():
+        if k in colours and hex_colour(v):
+            colours[k] = hex_colour(v)
+    return colours
+
+
+def sgr(fg=None, bg=None, bold=False, reverse=False):
+    """The escape that sets a cell's look; None leaves the terminal's own colour."""
+    codes = ["0"] + (["1"] if bold else []) + (["7"] if reverse else [])
+    for lead, colour in (("38", fg), ("48", bg)):
+        if colour:
+            codes.append("%s;2;%d;%d;%d" % (lead, *(int(colour[i:i + 2], 16) for i in (1, 3, 5))))
+    return "\x1b[" + ";".join(codes) + "m"
+
+
+# The keys, in herdr's words and glyphs, as its settings writes its hints ("↑↓ select",
+# "↵ apply", "esc close"), two spaces apart; ⎋ for escape, his pick, though herdr writes
+# "esc". herdr puts the title, "tab history" from the manifest, on the popup's border.
+HINT = " ↑↓ select  ↵ go  ⎋ close"
+ROW = " {marker} {name}{here}"  # herdr's settings row: ▸ on the chosen one, ✓ on yours
+
+
+def row_text(name, chosen, here):
+    return ROW.format(marker="▸" if chosen else " ", name=name, here=" ✓" if here else "")
+
+
+def frame(rows, names, cursor, choice, width, height, colours):
+    """The whole popup, as one string to write: each line moved to, painted and padded
+    to the width, so nothing of the terminal's own background shows through."""
+    accent, panel, dim, hint_fg, text = (colours[k] for k in COLOURS)
+    plain = sgr(text, panel)
+    chosen = sgr(panel or dim, accent, bold=True, reverse=not accent)
+    lines = []
+    shown = max(height - 2, 1)          # the rows, then a blank line and the hint
+    top = min(max(choice - shown + 1, 0), max(len(rows) - shown, 0))
+    for n in range(top, min(top + shown, len(rows))):
+        i, tab = rows[n]
+        lines.append((chosen if n == choice else plain,
+                      row_text(names.get(tab, tab), n == choice, i == cursor)))
+    if not rows:
+        lines.append((plain, " no tab history yet"))
+    lines += [(plain, "")] * (height - 1 - len(lines)) + [(sgr(hint_fg, panel), HINT)]
+    out = ["\x1b[?25l\x1b[?7l"]          # no cursor, and no wrap at the last cell
+    for y, (look, line) in enumerate(lines[:height]):
+        out.append("\x1b[%d;1H%s%s" % (y + 1, look, line[:width].ljust(width)))
+    return "".join(out) + "\x1b[0m"
+
+
+KEYS = {b"\x1b[A": "KEY_UP", b"\x1bOA": "KEY_UP", b"\x1b[B": "KEY_DOWN", b"\x1bOB": "KEY_DOWN",
+        b"\x1b[C": "KEY_RIGHT", b"\x1bOC": "KEY_RIGHT", b"\x1b[D": "KEY_LEFT",
+        b"\x1bOD": "KEY_LEFT", b"\x1b[H": "KEY_HOME", b"\x1b[1~": "KEY_HOME",
+        b"\x1b[F": "KEY_END", b"\x1b[4~": "KEY_END", b"\r": "\n", b"\n": "\n", b"\x1b": "\x1b"}
+
+
+def key_name(data):
+    """The key a read from the terminal carried, in the names `keypress` takes."""
+    if data in KEYS:
+        return KEYS[data]
+    if data.startswith(b"\x1b"):
+        return "unknown"                # an escape sequence we don't use: not Esc
+    return data[:1].decode("utf-8", "replace")
 
 
 def popup_size(rows, names):
     """Wide enough for the hint and the longest row, a cell spare at each side, and
     herdr's border: herdr shrinks it to fit a screen narrower than that."""
     widest = max((len(names.get(t, t)) for _, t in rows), default=len("no tab history yet"))
-    inner = max(len(HINT), len(ROW.format(number=1, mark="▶", name="")) + widest) + 2
+    inner = max(len(HINT), len(row_text("", True, True)) + widest) + 2
     return {"width": min(inner + 2, 100), "height": min(max(len(rows), 1) + 4, 30)}
 
 
@@ -288,54 +410,42 @@ def open_list():
 
 
 def picker():
-    """The popup itself: the history newest first, the one you are on marked, the one
+    """The popup itself: the history newest first, ✓ on the one you are on, the one
     before it chosen. ↑↓ or j/k select, ↵ or a digit goes, esc or q closes."""
-    import curses
-    import locale
+    import select
+    import termios
+    import tty
 
-    os.environ.setdefault("ESCDELAY", "25")      # Esc closes at once, not after a second
-    try:
-        locale.setlocale(locale.LC_ALL, "")
-    except locale.Error:
-        pass
-    utf8 = "UTF-8" in (locale.getpreferredencoding(False) or "").upper()
     with History() as h:
         entries, cursor = list(h.entries), h.cursor
     names = tab_names()
     rows = listing(entries, cursor, set(names))
-    here_mark = "▶" if utf8 else ">"
-
-    def run(scr):
-        curses.curs_set(0)
-        scr.keypad(True)
+    colours = palette()
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    chosen_entry = None
+    try:
+        tty.setraw(fd)
         choice = first_choice(rows, cursor)
         while True:
-            scr.erase()
-            height, width = scr.getmaxyx()
-            if not rows:
-                scr.addnstr(0, 1, "no tab history yet", max(width - 2, 0))
-            shown = max(height - 2, 1)          # the rows, then a blank line and the hint
-            top = min(max(choice - shown + 1, 0), max(len(rows) - shown, 0))
-            for line, n in enumerate(range(top, min(top + shown, len(rows)))):
-                i, tab = rows[n]
-                text = ROW.format(number=n + 1 if n < 9 else " ",
-                                  mark=here_mark if i == cursor else " ",
-                                  name=names.get(tab, tab))
-                attr = curses.A_REVERSE if n == choice else curses.A_NORMAL
-                scr.addnstr(line, 0, text.ljust(width), max(width - 1, 0), attr)
-            scr.addnstr(height - 1, 0, HINT if utf8 else HINT_ASCII, max(width - 1, 0),
-                        curses.A_DIM)
-            scr.refresh()
-            key = scr.getkey()
-            what, choice = keypress(choice, key, len(rows)) if rows else ("close", None)
+            width, height = os.get_terminal_size(fd)
+            sys.stdout.write(frame(rows, names, cursor, choice, width, height, colours))
+            sys.stdout.flush()
+            data = os.read(fd, 64)
+            if data == b"\x1b" and select.select([fd], [], [], 0.025)[0]:
+                data += os.read(fd, 64)  # an arrow's tail, not Esc on its own
+            what, choice = keypress(choice, key_name(data), len(rows)) if rows else ("close", None)
             if what == "go":
-                return rows[choice][0]
+                chosen_entry = rows[choice][0]
+                break
             if what == "close":
-                return None
-
-    chosen = curses.wrapper(run)
-    if chosen is not None:
-        goto(chosen)
+                break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        sys.stdout.write("\x1b[0m\x1b[?7h\x1b[?25h")
+        sys.stdout.flush()
+    if chosen_entry is not None:
+        goto(chosen_entry)
 
 
 def show():

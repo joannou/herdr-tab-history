@@ -69,16 +69,23 @@ the line.
 
 ## The list
 
-The list key opens a popup of your history, newest first, with each tab once and the one
-you're on marked ▶. It opens on the tab before this one, so the list key then Enter is one
+The list key opens a popup of your history, newest first, with each tab once and a ✓ on
+the one you're on. It opens on the tab before this one, so the list key then Enter is one
 step back.
 
-- **Move:** ↑ ↓ or `j` `k`.
-- **Go:** Enter goes to the highlighted tab; `1` to `9` go straight to that row.
+- **Select:** ↑ ↓ or `j` `k`.
+- **Go:** Enter goes to the selected tab; `1` to `9` go straight to that row, counting from
+  the top.
 - **Close:** Esc or `q`.
 
 Picking moves your place in the history, as a browser's history menu does, so the way
 forward stays.
+
+**It looks like herdr's own lists.** It's drawn the way herdr's settings draws its rows:
+the selected one in your theme's accent colour, marked ▸, on herdr's panel colour. The
+colours come from the theme your herdr config names, with its `[theme.custom]` overrides.
+The plugin carries a copy of herdr 0.9.3's built-in theme colours, so a theme herdr
+changes later may be a shade off until the plugin catches up.
 
 ## Two limits, both herdr's (0.9.3 to 0.9.5)
 

@@ -323,19 +323,87 @@ def test_the_list_key_opens_the_popup_sized_to_it(mod, herdr):
         herdr.tabs.append(f"w1:a-rather-long-tab-name-{i:02}")
         herdr.go(f"a-rather-long-tab-name-{i:02}")
     mod.main(["tab_history.py", "list"])
-    row = len(" 1 ▶ a-rather-long-tab-name-29")
+    row = len(" ▸ a-rather-long-tab-name-29 ✓")
     assert herdr.opened[-1] == {**herdr.opened[-1], "height": 30, "width": row + 4}
 
 
 def test_the_whole_hint_fits_whatever_the_names(mod):
-    """The popup's inner width is its width less the border, and a line may fill all but
-    its last cell: the hint ends `⎋  close` at every size."""
+    """The popup's inner width is its width less the border: the hint ends `⎋ close` at
+    every size."""
     for names in ({}, {"w1:a": "a"}, {"w1:x": "x" * 40}):
         rows = [(i, t) for i, t in enumerate(names)]
         inner = mod.popup_size(rows, names)["width"] - 2
-        assert inner - 1 >= len(mod.HINT) and mod.HINT.endswith("⎋  close")
-    assert "↵  go" in mod.HINT and "⎋  close" in mod.HINT, \
-        "↵ and ⎋ draw two cells wide on one: two spaces keep each off its word"
+        assert inner - 1 >= len(mod.HINT) and mod.HINT.endswith("⎋ close")
+    assert mod.HINT == " ↑↓ select  ↵ go  ⎋ close", \
+        "herdr's words, one space after each glyph, two between the hints"
+
+
+# ── herdr's look ────────────────────────────────────────────────────────────
+GRUVBOX_HIS = {"theme": {"name": "gruvbox", "auto_switch": False, "custom": {
+    "overlay0": "#bdae93", "active_row_bg": "#504945"}}}
+
+
+def test_the_palette_is_herdrs_for_the_theme_its_config_names(mod):
+    p = mod.palette(GRUVBOX_HIS)
+    assert p == {"accent": "#d79921", "panel_bg": "#282828", "surface_dim": "#282828",
+                 "overlay1": "#a89984", "text": "#ebdbb2"}, "gruvbox; his overrides touch none of these"
+    assert mod.palette({"theme": {"name": "Gruvbox Dark"}})["accent"] == "#d79921", "herdr's aliases"
+    assert mod.palette({})["panel_bg"] == "#181825", "no theme named: herdr's default, catppuccin"
+    assert mod.palette({"theme": {"name": "no-such"}})["panel_bg"] == "#181825"
+    assert set(mod.palette({"theme": {"name": "terminal"}}).values()) == {None}, \
+        "the terminal theme is the terminal's own colours"
+    assert mod.palette({"theme": {"auto_switch": True, "dark_name": "nord"}})["accent"] == "#88c0d0"
+
+
+def test_the_configs_custom_colours_win(mod):
+    p = mod.palette({"theme": {"name": "gruvbox", "custom": {
+        "accent": "#ABC", "panel_bg": "#101010", "text": "not a colour", "mauve": "#ffffff"}}})
+    assert (p["accent"], p["panel_bg"], p["text"]) == ("#aabbcc", "#101010", "#ebdbb2")
+
+
+def test_the_config_is_read_from_where_herdr_keeps_it(mod, monkeypatch, tmp_path):
+    (tmp_path / "herdr").mkdir()
+    (tmp_path / "herdr" / "config.toml").write_text('[theme]\nname = "dracula"\n')
+    monkeypatch.delenv("HERDR_CONFIG_PATH", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert mod.palette()["accent"] == "#bd93f9"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "nowhere"))
+    assert mod.palette()["accent"] == "#89b4fa", "no config: herdr's default theme"
+
+
+def test_rows_are_written_as_herdrs_settings_writes_them(mod):
+    assert mod.row_text("bake", chosen=True, here=False) == " ▸ bake"
+    assert mod.row_text("i-often", chosen=False, here=True) == "   i-often ✓"
+
+
+def test_the_popup_paints_every_cell_in_herdrs_colours(mod):
+    rows = [(2, "w1:c"), (1, "w1:b"), (0, "w1:a")]
+    names = {"w1:a": "alpha", "w1:b": "beta", "w1:c": "gamma"}
+    p = mod.palette(GRUVBOX_HIS)
+    out = mod.frame(rows, names, cursor=2, choice=1, width=30, height=7, colours=p)
+    panel, accent = "48;2;40;40;40", "48;2;215;153;33"
+    lines = out.split("\x1b[")
+    assert out.count("H\x1b[0;38;2;235;219;178;" + panel + "m") == 5, \
+        "gamma, alpha and the two blank lines in text on the panel colour, padded to the width"
+    assert "\x1b[0;1;38;2;40;40;40;" + accent + "m ▸ beta" + " " * 23 in out, \
+        "the chosen row: accent, the panel colour as its text, bold, ▸"
+    assert "   gamma ✓" in out and out.count("✓") == 1, "✓ on the tab you're on"
+    assert "\x1b[0;38;2;168;153;132;" + panel + "m ↑↓ select  ↵ go  ⎋ close" in out
+    assert "\x1b[7;1H" in out and "\x1b[8;1H" not in out, "seven lines, the hint the last"
+    assert out.startswith("\x1b[?25l\x1b[?7l") and out.endswith("\x1b[0m")
+    assert lines
+
+
+def test_the_terminal_theme_marks_the_choice_by_reversing_it(mod):
+    out = mod.frame([(0, "w1:a")], {"w1:a": "a"}, 0, 0, 20, 5, mod.palette({"theme": {"name": "terminal"}}))
+    assert "\x1b[0;1;7m ▸ a ✓" in out and "38;2" not in out and "48;2" not in out
+
+
+def test_keys_from_the_terminal(mod):
+    k = mod.key_name
+    assert (k(b"\x1b[A"), k(b"\x1bOB"), k(b"\r"), k(b"\x1b"), k(b"q"), k(b"3")) == \
+        ("KEY_UP", "KEY_DOWN", "\n", "\x1b", "q", "3")
+    assert k(b"\x1b[5~") == "unknown", "a key we don't use is not Esc"
 
 
 def test_a_tab_in_another_workspace_is_named_with_it(mod, herdr):
