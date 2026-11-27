@@ -60,12 +60,35 @@ type your prefix keys for you. Add these to its config and reload it with ⌘⇧
 keybind = super+[=text:\x02\x1b[D
 keybind = super+]=text:\x02\x1b[C
 keybind = super+y=text:\x02\x1b[B
+keybind = super+k=text:\x02g/
 ```
 
 `\x02` is herdr's default prefix, Ctrl-B; use `\x13` if your prefix is Ctrl-S.
 `\x1b[D`, `\x1b[C` and `\x1b[B` are ←, → and ↓. ⌘[ and ⌘] are taken from Ghostty's split
 switching. Leave ⌘← and ⌘→ alone, because Ghostty uses them for the start and end of
 the line.
+
+The last line isn't this plugin. It makes ⌘K open herdr's own Go to with its search ready,
+as Slack's ⌘K does, and takes ⌘K from Ghostty's clear screen.
+
+## Keys
+
+| | In herdr, in any terminal (a phone too) | With Ghostty on a Mac ([above](#the-browsers-keys-in-ghostty-on-macos)) |
+|---|---|---|
+| Back through your tab history | prefix ← | ⌘[ |
+| Forward again | prefix → | ⌘] |
+| The history list | prefix ↓ | ⌘Y |
+| Search every tab (herdr's own Go to) | prefix g, then / | ⌘K |
+| Jump to the last tab and back (herdr's own `last_pane`) | prefix Tab | |
+
+- **prefix** is herdr's prefix key, Ctrl-B unless you changed it. Let go of it before the
+  next key.
+- **The jump to the last tab** is herdr's own `last_pane`, which herdr leaves unbound: add
+  `last_pane = ["prefix+tab"]` under `[keys]`, which takes the key from herdr's
+  `cycle_pane_next`. It moves only the screen you press it on;
+  the history keys move every attached screen (see the two limits below).
+- **In the list:** ↑ ↓ or `j` `k` select, ↵ goes, `1` to `9` jump to that row, ⎋ or `q`
+  closes.
 
 ## The list
 
