@@ -316,12 +316,25 @@ def test_the_list_key_opens_the_popup_sized_to_it(mod, herdr):
     [opened] = herdr.opened
     assert (opened["plugin_id"], opened["entrypoint"], opened["placement"]) == \
         (mod.PLUGIN_ID, mod.LIST_PANE, "popup")
-    assert opened["height"] == 8 and opened["width"] == 44, "three rows: the smallest popup"
+    hint = len(mod.HINT)
+    assert opened["height"] == 3 + 4, "three rows, a blank, the hint, the border"
+    assert opened["width"] == hint + 4, "short names: as wide as the hint, a cell each side, the border"
     for i in range(30):
         herdr.tabs.append(f"w1:a-rather-long-tab-name-{i:02}")
         herdr.go(f"a-rather-long-tab-name-{i:02}")
     mod.main(["tab_history.py", "list"])
-    assert herdr.opened[-1]["height"] == 30 and herdr.opened[-1]["width"] == 44
+    row = len(" 1 ▶ a-rather-long-tab-name-29")
+    assert herdr.opened[-1] == {**herdr.opened[-1], "height": 30, "width": row + 4}
+
+
+def test_the_whole_hint_fits_whatever_the_names(mod):
+    """The popup's inner width is its width less the border, and a line may fill all but
+    its last cell: the hint ends `esc close` at every size."""
+    for names in ({}, {"w1:a": "a"}, {"w1:x": "x" * 40}):
+        rows = [(i, t) for i, t in enumerate(names)]
+        inner = mod.popup_size(rows, names)["width"] - 2
+        assert inner - 1 >= len(mod.HINT) and mod.HINT.endswith("esc close")
+    assert "↵ go" in mod.HINT, "herdr writes its return glyph, a space, then the word"
 
 
 def test_a_tab_in_another_workspace_is_named_with_it(mod, herdr):

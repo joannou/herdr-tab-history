@@ -259,23 +259,35 @@ def keypress(choice, key, count):
     return "move", choice
 
 
+# The keys, in herdr's own words and glyphs, as its settings writes its hints: dim, at the
+# foot, two spaces apart ("↑↓ select", "↵ apply", "esc close"). herdr puts the title,
+# "tab history" from the manifest, on the popup's border.
+HINT = " ↑↓ select  ↵ go  esc close"
+HINT_ASCII = " up/down select  enter go  esc close"
+ROW = " {number} {mark} {name}"  # a row: its digit, ▶ on the tab you're on, the tab
+
+
+def popup_size(rows, names):
+    """Wide enough for the hint and the longest row, a cell spare at each side, and
+    herdr's border: herdr shrinks it to fit a screen narrower than that."""
+    widest = max((len(names.get(t, t)) for _, t in rows), default=len("no tab history yet"))
+    inner = max(len(HINT), len(ROW.format(number=1, mark="▶", name="")) + widest) + 2
+    return {"width": min(inner + 2, 100), "height": min(max(len(rows), 1) + 4, 30)}
+
+
 def open_list():
     """The `list` key: ask herdr to open the popup, sized to what it will show."""
     with History() as h:
         entries, cursor = list(h.entries), h.cursor
     names = tab_names()
     rows = listing(entries, cursor, set(names))
-    widest = max((len(names[t]) for _, t in rows), default=20)
-    rpc("plugin.pane.open", {
-        "plugin_id": PLUGIN_ID, "entrypoint": LIST_PANE, "placement": "popup",
-        "width": max(min(widest + 12, 100), 44),
-        "height": max(min(len(rows) + 5, 30), 8),
-    })
+    rpc("plugin.pane.open", {"plugin_id": PLUGIN_ID, "entrypoint": LIST_PANE,
+                             "placement": "popup", **popup_size(rows, names)})
 
 
 def picker():
     """The popup itself: the history newest first, the one you are on marked, the one
-    before it chosen. ↑↓ or j/k move, Enter or a digit goes, Esc or q closes."""
+    before it chosen. ↑↓ or j/k select, ↵ or a digit goes, esc or q closes."""
     import curses
     import locale
 
@@ -298,22 +310,19 @@ def picker():
         while True:
             scr.erase()
             height, width = scr.getmaxyx()
-            # herdr's own words and glyphs, as its settings writes them ("↑↓ select",
-            # "↵ apply", "esc close"; "↵ open" is its verb for going to a workspace)
-            title = "tab history   ↑↓ select  ↵ open  esc close" if utf8 else \
-                "tab history   up/down select  enter open  esc close"
-            scr.addnstr(0, 1, title, max(width - 2, 0), curses.A_BOLD)
             if not rows:
-                scr.addnstr(2, 1, "no tab history yet", max(width - 2, 0))
-            shown = max(height - 2, 1)
+                scr.addnstr(0, 1, "no tab history yet", max(width - 2, 0))
+            shown = max(height - 2, 1)          # the rows, then a blank line and the hint
             top = min(max(choice - shown + 1, 0), max(len(rows) - shown, 0))
             for line, n in enumerate(range(top, min(top + shown, len(rows)))):
                 i, tab = rows[n]
-                number = f"{n + 1}" if n < 9 else " "
-                mark = here_mark if i == cursor else " "
-                text = f" {number} {mark} {names.get(tab, tab)}"
+                text = ROW.format(number=n + 1 if n < 9 else " ",
+                                  mark=here_mark if i == cursor else " ",
+                                  name=names.get(tab, tab))
                 attr = curses.A_REVERSE if n == choice else curses.A_NORMAL
-                scr.addnstr(line + 2, 0, text.ljust(width), max(width - 1, 0), attr)
+                scr.addnstr(line, 0, text.ljust(width), max(width - 1, 0), attr)
+            scr.addnstr(height - 1, 0, HINT if utf8 else HINT_ASCII, max(width - 1, 0),
+                        curses.A_DIM)
             scr.refresh()
             key = scr.getkey()
             what, choice = keypress(choice, key, len(rows)) if rows else ("close", None)
